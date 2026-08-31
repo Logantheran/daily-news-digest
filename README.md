@@ -89,56 +89,48 @@ a custom `hours` lookback window.
 
 ## Email delivery (optional)
 
-The digest can also be emailed, on top of (not instead of) Telegram. Set
-these secrets and it activates automatically — leave them unset and
-nothing about the Telegram path changes.
+The digest can also be emailed, on top of (not instead of) Telegram, via
+[Resend](https://resend.com)'s HTTPS API. Set these secrets and it
+activates automatically — leave them unset and nothing about the Telegram
+path changes.
 
 | Secret name | Value | Required? |
 |---|---|---|
-| `EMAIL_SMTP_HOST` | your SMTP server, e.g. `smtp.gmail.com` | yes, to enable email |
-| `EMAIL_SMTP_PORT` | `587` (STARTTLS) or `465` (SSL) — defaults to `587` | no |
-| `EMAIL_SMTP_USER` | the SMTP account username | yes, to enable email |
-| `EMAIL_SMTP_PASSWORD` | the SMTP account password / app password | yes, to enable email |
-| `EMAIL_FROM` | the "From" address — defaults to `EMAIL_SMTP_USER` | no |
+| `RESEND_API_KEY` | your Resend API key | yes, to enable email |
+| `EMAIL_FROM` | the "From" address (see setup below) | yes, to enable email |
 | `EMAIL_TO` | recipient address(es), comma-separated for multiple | yes, to enable email |
 
-Email is considered "configured" only when host, user, password, and at
-least one recipient are all set — if any is missing, that channel is
-silently skipped and Telegram (if configured) still sends normally. A
-failure to send email is logged as a warning but never blocks or fails the
-Telegram send, and vice versa.
+Email is considered "configured" only when all three are set — if any is
+missing, that channel is silently skipped and Telegram (if configured)
+still sends normally. A failure to send email is logged as a warning but
+never blocks or fails the Telegram send, and vice versa.
 
-**Using Gmail as the SMTP server:**
+Resend was chosen over raw SMTP (Gmail/Yahoo/etc.) deliberately: consumer
+webmail providers frequently block or throttle SMTP-AUTH logins from
+cloud/CI IP ranges as an anti-spam measure, which makes them unreliable
+from a GitHub Actions runner specifically. Resend is an HTTPS API call —
+the same kind of request this project already makes to Telegram and
+Anthropic — so it doesn't hit that class of problem.
 
-1. Turn on 2-Step Verification on the Google account you want to send from:
-   [myaccount.google.com/security](https://myaccount.google.com/security).
-2. Create an App Password: [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords)
-   → choose "Mail" → copy the 16-character password.
-3. Set the secrets:
-   - `EMAIL_SMTP_HOST` = `smtp.gmail.com`
-   - `EMAIL_SMTP_PORT` = `587`
-   - `EMAIL_SMTP_USER` = your Gmail address
-   - `EMAIL_SMTP_PASSWORD` = the app password from step 2 (not your normal Gmail password)
-   - `EMAIL_TO` = wherever you want it delivered (can be the same Gmail address, a different inbox, or several comma-separated addresses)
+**Setup:**
 
-**Using Yahoo Mail as the SMTP server:**
-
-1. Turn on Two-step verification: [login.yahoo.com/account/security](https://login.yahoo.com/account/security)
-   (required before Yahoo will let you generate an app password).
-2. On the same page, find **App passwords** → **Generate app password** →
-   choose "Other app", name it (e.g. `News Digest`) → copy the 16-character
-   password.
-3. Set the secrets:
-   - `EMAIL_SMTP_HOST` = `smtp.mail.yahoo.com`
-   - `EMAIL_SMTP_PORT` = `587`
-   - `EMAIL_SMTP_USER` = your full Yahoo address
-   - `EMAIL_SMTP_PASSWORD` = the app password from step 2 (not your normal Yahoo password)
-   - `EMAIL_TO` = your Yahoo address (or any other inbox)
-
-Any other SMTP provider (Outlook, Fastmail, a custom domain, or a
-transactional email service like Resend or SendGrid) works the same way —
-just point `EMAIL_SMTP_HOST`/`PORT`/`USER`/`PASSWORD` at that provider's
-credentials.
+1. Sign up at [resend.com](https://resend.com) (free tier: 3,000
+   emails/month, 100/day — vastly more than the 1/day this project needs).
+2. Create an API key: **[resend.com/api-keys](https://resend.com/api-keys)** →
+   **Create API Key** → copy it (starts with `re_`).
+3. Decide your `EMAIL_FROM` address:
+   - **No domain to verify?** Use `onboarding@resend.dev` — Resend's
+     built-in testing address. It only delivers to the email address you
+     signed up to Resend with, which is fine for a personal digest where
+     `EMAIL_TO` is that same address.
+   - **Want to send from your own domain** (e.g. `digest@yourdomain.com`)?
+     Verify it under **[resend.com/domains](https://resend.com/domains)**
+     first (adds a few DNS records) — then any `EMAIL_FROM` on that domain
+     works, and `EMAIL_TO` can be any address.
+4. Set the secrets:
+   - `RESEND_API_KEY` = the key from step 2
+   - `EMAIL_FROM` = `onboarding@resend.dev` (or your verified domain address)
+   - `EMAIL_TO` = where you want it delivered
 
 Test it locally first with `python digest.py --dry-run` — it prints a note
 if email would be sent, without actually sending anything.
@@ -211,20 +203,25 @@ initiate a conversation.)
 fresh one from @BotFather with `/token`, and update the
 `TELEGRAM_BOT_TOKEN` secret.
 
-**Email: "SMTPAuthenticationError" or "Username and Password not accepted"**
-— for Gmail, this almost always means you're using your normal account
-password instead of an [App Password](https://myaccount.google.com/apppasswords),
-or that 2-Step Verification isn't turned on yet (App Passwords require it).
+**Email: Resend API 401** — `RESEND_API_KEY` is wrong, expired, or was
+deleted. Generate a fresh one at [resend.com/api-keys](https://resend.com/api-keys)
+and update the secret.
 
-**Email: "Connection unexpectedly closed" or timeout** — check
-`EMAIL_SMTP_PORT` matches what your provider expects (`587` for STARTTLS,
-`465` for implicit SSL) — using the wrong one for a given host is the most
-common cause.
+**Email: Resend API 403, "You can only send testing emails to your own
+email address"** — you're using `EMAIL_FROM=onboarding@resend.dev` but
+`EMAIL_TO` doesn't match the address you signed up to Resend with. Either
+change `EMAIL_TO` to that address, or verify your own domain (see setup
+above) to send anywhere.
+
+**Email: Resend API 403, domain not verified** — `EMAIL_FROM` uses a
+domain you haven't verified in Resend yet. Verify it under
+[resend.com/domains](https://resend.com/domains), or switch `EMAIL_FROM`
+back to `onboarding@resend.dev`.
 
 **Digest sends to Telegram but the email never arrives** — check the
-Actions log for a `[warn] email delivery failed` line, which includes the
-actual SMTP error. Also check spam/junk folders, and confirm `EMAIL_TO` has
-no typos.
+Actions log for a `[warn] email delivery failed (Resend)` line, which
+includes the actual API error. Also check spam/junk folders, and confirm
+`EMAIL_TO` has no typos.
 
 **A feed keeps failing in the weekly health check** — publishers frequently
 retire or firewall RSS endpoints, and some block by IP or user agent, so a

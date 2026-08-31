@@ -231,17 +231,16 @@ class EmailDeliveryTests(unittest.TestCase):
         with mock.patch.dict("os.environ", {}, clear=True):
             self.assertIsNone(digest.email_config_from_env())
 
-    def test_email_config_from_env_parses_recipients_and_defaults(self):
+    def test_email_config_from_env_parses_recipients(self):
         env = {
-            "EMAIL_SMTP_HOST": "smtp.example.com",
-            "EMAIL_SMTP_USER": "bot@example.com",
-            "EMAIL_SMTP_PASSWORD": "secret",
+            "RESEND_API_KEY": "re_testkey",
+            "EMAIL_FROM": "digest@example.com",
             "EMAIL_TO": "a@example.com, b@example.com",
         }
         with mock.patch.dict("os.environ", env, clear=True):
             config = digest.email_config_from_env()
-        self.assertEqual(config["port"], 587)
-        self.assertEqual(config["from_addr"], "bot@example.com")
+        self.assertEqual(config["api_key"], "re_testkey")
+        self.assertEqual(config["from_addr"], "digest@example.com")
         self.assertEqual(config["to_addrs"], ["a@example.com", "b@example.com"])
 
     def test_build_email_html_wraps_atoms_and_preserves_links(self):
@@ -262,19 +261,35 @@ class EmailDeliveryTests(unittest.TestCase):
 
     def test_attempt_email_failure_does_not_raise(self):
         env = {
-            "EMAIL_SMTP_HOST": "smtp.example.com",
-            "EMAIL_SMTP_USER": "bot@example.com",
-            "EMAIL_SMTP_PASSWORD": "secret",
+            "RESEND_API_KEY": "re_testkey",
+            "EMAIL_FROM": "digest@example.com",
             "EMAIL_TO": "a@example.com",
         }
 
         def boom(*args, **kwargs):
-            raise ConnectionError("simulated smtp failure")
+            raise ConnectionError("simulated resend api failure")
 
         with mock.patch.dict("os.environ", env, clear=True):
-            with mock.patch("digest.send_email", side_effect=boom):
+            with mock.patch("digest.send_resend_email", side_effect=boom):
                 result = digest.attempt_email([("header", "x")], NOW)
         self.assertFalse(result)
+
+    def test_attempt_email_success_calls_resend_with_html_body(self):
+        env = {
+            "RESEND_API_KEY": "re_testkey",
+            "EMAIL_FROM": "digest@example.com",
+            "EMAIL_TO": "a@example.com",
+        }
+        with mock.patch.dict("os.environ", env, clear=True):
+            with mock.patch("digest.send_resend_email") as mock_send:
+                result = digest.attempt_email([("header", "MORNING BRIEF")], NOW)
+        self.assertTrue(result)
+        mock_send.assert_called_once()
+        args, _kwargs = mock_send.call_args
+        self.assertEqual(args[0], "re_testkey")
+        self.assertEqual(args[1], "digest@example.com")
+        self.assertEqual(args[2], ["a@example.com"])
+        self.assertIn("MORNING BRIEF", args[4])
 
 
 if __name__ == "__main__":

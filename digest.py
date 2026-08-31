@@ -17,13 +17,10 @@ import html
 import json
 import os
 import re
-import smtplib
 import sys
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
 
 import requests
 
@@ -45,6 +42,8 @@ ORPHAN_GUARD = 400
 
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 DEFAULT_MODEL = "claude-haiku-4-5-20251001"
+
+RESEND_URL = "https://api.resend.com/emails"
 
 STOPWORDS = {
     "with", "from", "this", "that", "have", "has", "had", "will", "would",
@@ -596,57 +595,40 @@ def build_email_html(atoms: list[tuple[str, str]]) -> str:
     )
 
 
-def send_email(
-    smtp_host: str,
-    smtp_port: int,
-    username: str,
-    password: str,
-    from_addr: str,
-    to_addrs: list[str],
-    subject: str,
-    html_body: str,
-) -> None:
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = subject
-    msg["From"] = from_addr
-    msg["To"] = ", ".join(to_addrs)
-    msg.attach(MIMEText(html_body, "html", "utf-8"))
-
-    if smtp_port == 465:
-        with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=30) as server:
-            server.login(username, password)
-            server.sendmail(from_addr, to_addrs, msg.as_string())
-    else:
-        with smtplib.SMTP(smtp_host, smtp_port, timeout=30) as server:
-            server.starttls()
-            server.login(username, password)
-            server.sendmail(from_addr, to_addrs, msg.as_string())
+def send_resend_email(api_key: str, from_addr: str, to_addrs: list[str], subject: str, html_body: str) -> None:
+    """Send via Resend's HTTPS API. Unlike raw SMTP, this isn't subject to
+    providers blocking SMTP-AUTH from cloud/CI IP ranges - it's just a
+    normal API call, same as the Telegram and Anthropic calls."""
+    resp = requests.post(
+        RESEND_URL,
+        headers={"Authorization": f"Bearer {api_key}", "content-type": "application/json"},
+        json={"from": from_addr, "to": to_addrs, "subject": subject, "html": html_body},
+        timeout=30,
+    )
+    if resp.status_code >= 300:
+        raise RuntimeError(f"Resend API {resp.status_code}: {resp.text[:500]}")
 
 
 def email_config_from_env() -> dict | None:
-    """Read EMAIL_* env vars. Returns None if email isn't configured (this
-    channel is fully optional and additive to Telegram)."""
-    host = os.environ.get("EMAIL_SMTP_HOST")
-    user = os.environ.get("EMAIL_SMTP_USER")
-    password = os.environ.get("EMAIL_SMTP_PASSWORD")
+    """Read RESEND_API_KEY/EMAIL_FROM/EMAIL_TO. Returns None if email isn't
+    configured (this channel is fully optional and additive to Telegram)."""
+    api_key = os.environ.get("RESEND_API_KEY")
+    from_addr = os.environ.get("EMAIL_FROM")
     to_raw = os.environ.get("EMAIL_TO")
-    if not (host and user and password and to_raw):
+    if not (api_key and from_addr and to_raw):
         return None
     return {
-        "host": host,
-        "port": int(os.environ.get("EMAIL_SMTP_PORT", "587")),
-        "user": user,
-        "password": password,
-        "from_addr": os.environ.get("EMAIL_FROM", user),
+        "api_key": api_key,
+        "from_addr": from_addr,
         "to_addrs": [addr.strip() for addr in to_raw.split(",") if addr.strip()],
     }
 
 
 def attempt_email(atoms: list[tuple[str, str]], now: datetime) -> bool:
-    """Send the digest by email if EMAIL_* env vars are configured. Returns
-    True on success, False if unconfigured or if it failed (failure is
-    logged but never raised - email is a secondary channel and must never
-    take Telegram delivery down with it)."""
+    """Send the digest by email via Resend if configured. Returns True on
+    success, False if unconfigured or if it failed (failure is logged but
+    never raised - email is a secondary channel and must never take
+    Telegram delivery down with it)."""
     config = email_config_from_env()
     if config is None:
         return False
@@ -654,17 +636,11 @@ def attempt_email(atoms: list[tuple[str, str]], now: datetime) -> bool:
     subject = f"\U0001F5DE️ Morning Brief - {myt.strftime('%A, %d %B %Y')}"
     html_body = build_email_html(atoms)
     try:
-        send_email(
-            config["host"], config["port"], config["user"], config["password"],
-            config["from_addr"], config["to_addrs"], subject, html_body,
-        )
-        print(f"Emailed digest to {', '.join(config['to_addrs'])}")
+        send_resend_email(config["api_key"], config["from_addr"], config["to_addrs"], subject, html_body)
+        print(f"Emailed digest via Resend to {', '.join(config['to_addrs'])}")
         return True
     except Exception as exc:  # noqa: BLE001 - email failure must not break Telegram delivery
-        print(
-            f"[warn] email delivery failed ({config['host']}:{config['port']}): {exc}",
-            file=sys.stderr,
-        )
+        print(f"[warn] email delivery failed (Resend): {exc}", file=sys.stderr)
         return False
 
 
@@ -740,7 +716,7 @@ def run_digest(hours: int, dry_run: bool) -> int:
     if not telegram_configured and not email_configured:
         print(
             "No delivery channel configured: set TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID "
-            "and/or EMAIL_SMTP_HOST/EMAIL_SMTP_USER/EMAIL_SMTP_PASSWORD/EMAIL_TO.",
+            "and/or RESEND_API_KEY/EMAIL_FROM/EMAIL_TO.",
             file=sys.stderr,
         )
         return 1
