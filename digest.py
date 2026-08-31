@@ -343,17 +343,20 @@ def summarize_with_claude(shortlist: list[dict], api_key: str, model: str) -> di
         ],
     }
 
+    headers = {
+        "x-api-key": api_key,
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json",
+    }
+    # Identity-linked API keys (e.g. issued to a personal account inside an
+    # org with multiple workspaces) require this header to say which
+    # workspace the request acts in. Plain workspace API keys don't need it.
+    workspace_id = os.environ.get("ANTHROPIC_WORKSPACE_ID")
+    if workspace_id:
+        headers["anthropic-workspace-id"] = workspace_id
+
     try:
-        resp = requests.post(
-            ANTHROPIC_URL,
-            headers={
-                "x-api-key": api_key,
-                "anthropic-version": "2023-06-01",
-                "content-type": "application/json",
-            },
-            json=body,
-            timeout=60,
-        )
+        resp = requests.post(ANTHROPIC_URL, headers=headers, json=body, timeout=60)
         if resp.status_code != 200:
             raise RuntimeError(f"Anthropic API {resp.status_code}: {resp.text[:500]}")
         data = resp.json()

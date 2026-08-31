@@ -237,7 +237,23 @@ even if nobody's watching.
 **Digest arrives but stories look thin or off-topic** — this usually means
 `ANTHROPIC_API_KEY` isn't set or the API call failed, so the digest fell
 back to raw publisher summaries. Check the Actions log for a `[warn] Claude
-summarisation failed` line.
+summarisation failed` line, which now includes the actual API error text.
+
+**Claude error: "anthropic-workspace-id is required when authenticating
+with an identity-linked API key"** — your API key is a personal/service
+account key that spans multiple workspaces, so every request has to say
+which workspace it should run in. Two ways to fix it:
+
+- **Simplest:** create a new key at
+  [platform.claude.com/settings/keys](https://platform.claude.com/settings/keys)
+  and, when creating it, scope it to one specific workspace instead of "All
+  workspaces." A single-workspace key never needs this header. Update the
+  `ANTHROPIC_API_KEY` secret with the new key.
+- **Or:** keep the existing key and add its workspace's ID. Find it at
+  [platform.claude.com/settings/workspaces](https://platform.claude.com/settings/workspaces)
+  (click into the workspace — the ID is in the URL, formatted like
+  `wrkspc_01JwQvzr7rXLA5AGx3HKfFUJ`), then add a new repository secret
+  `ANTHROPIC_WORKSPACE_ID` with that value.
 
 ## Cost
 
