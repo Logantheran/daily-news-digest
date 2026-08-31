@@ -121,6 +121,20 @@ Telegram send, and vice versa.
    - `EMAIL_SMTP_PASSWORD` = the app password from step 2 (not your normal Gmail password)
    - `EMAIL_TO` = wherever you want it delivered (can be the same Gmail address, a different inbox, or several comma-separated addresses)
 
+**Using Yahoo Mail as the SMTP server:**
+
+1. Turn on Two-step verification: [login.yahoo.com/account/security](https://login.yahoo.com/account/security)
+   (required before Yahoo will let you generate an app password).
+2. On the same page, find **App passwords** → **Generate app password** →
+   choose "Other app", name it (e.g. `News Digest`) → copy the 16-character
+   password.
+3. Set the secrets:
+   - `EMAIL_SMTP_HOST` = `smtp.mail.yahoo.com`
+   - `EMAIL_SMTP_PORT` = `587`
+   - `EMAIL_SMTP_USER` = your full Yahoo address
+   - `EMAIL_SMTP_PASSWORD` = the app password from step 2 (not your normal Yahoo password)
+   - `EMAIL_TO` = your Yahoo address (or any other inbox)
+
 Any other SMTP provider (Outlook, Fastmail, a custom domain, or a
 transactional email service like Resend or SendGrid) works the same way —
 just point `EMAIL_SMTP_HOST`/`PORT`/`USER`/`PASSWORD` at that provider's
