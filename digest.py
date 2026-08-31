@@ -44,7 +44,7 @@ MESSAGE_LIMIT = 4096
 ORPHAN_GUARD = 400
 
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
-DEFAULT_MODEL = "claude-haiku-4-5"
+DEFAULT_MODEL = "claude-haiku-4-5-20251001"
 
 STOPWORDS = {
     "with", "from", "this", "that", "have", "has", "had", "will", "would",
@@ -354,7 +354,8 @@ def summarize_with_claude(shortlist: list[dict], api_key: str, model: str) -> di
             json=body,
             timeout=60,
         )
-        resp.raise_for_status()
+        if resp.status_code != 200:
+            raise RuntimeError(f"Anthropic API {resp.status_code}: {resp.text[:500]}")
         data = resp.json()
         text = "".join(
             block.get("text", "")
@@ -657,7 +658,10 @@ def attempt_email(atoms: list[tuple[str, str]], now: datetime) -> bool:
         print(f"Emailed digest to {', '.join(config['to_addrs'])}")
         return True
     except Exception as exc:  # noqa: BLE001 - email failure must not break Telegram delivery
-        print(f"[warn] email delivery failed: {exc}", file=sys.stderr)
+        print(
+            f"[warn] email delivery failed ({config['host']}:{config['port']}): {exc}",
+            file=sys.stderr,
+        )
         return False
 
 
