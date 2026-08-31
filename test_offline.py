@@ -226,5 +226,56 @@ class RenderTests(unittest.TestCase):
         self.assertIn("&amp;y=2", combined)
 
 
+class EmailDeliveryTests(unittest.TestCase):
+    def test_email_config_from_env_none_when_unset(self):
+        with mock.patch.dict("os.environ", {}, clear=True):
+            self.assertIsNone(digest.email_config_from_env())
+
+    def test_email_config_from_env_parses_recipients_and_defaults(self):
+        env = {
+            "EMAIL_SMTP_HOST": "smtp.example.com",
+            "EMAIL_SMTP_USER": "bot@example.com",
+            "EMAIL_SMTP_PASSWORD": "secret",
+            "EMAIL_TO": "a@example.com, b@example.com",
+        }
+        with mock.patch.dict("os.environ", env, clear=True):
+            config = digest.email_config_from_env()
+        self.assertEqual(config["port"], 587)
+        self.assertEqual(config["from_addr"], "bot@example.com")
+        self.assertEqual(config["to_addrs"], ["a@example.com", "b@example.com"])
+
+    def test_build_email_html_wraps_atoms_and_preserves_links(self):
+        atoms = [
+            ("header", "MORNING BRIEF"),
+            ("story", '1. Headline\nSummary text\n<a href="https://example.com">Source →</a>'),
+        ]
+        html_body = digest.build_email_html(atoms)
+        self.assertTrue(html_body.startswith("<html>"))
+        self.assertIn("MORNING BRIEF", html_body)
+        self.assertIn('<a href="https://example.com">Source →</a>', html_body)
+        self.assertIn("<br>", html_body)
+
+    def test_attempt_email_returns_false_when_unconfigured(self):
+        with mock.patch.dict("os.environ", {}, clear=True):
+            result = digest.attempt_email([("header", "x")], NOW)
+        self.assertFalse(result)
+
+    def test_attempt_email_failure_does_not_raise(self):
+        env = {
+            "EMAIL_SMTP_HOST": "smtp.example.com",
+            "EMAIL_SMTP_USER": "bot@example.com",
+            "EMAIL_SMTP_PASSWORD": "secret",
+            "EMAIL_TO": "a@example.com",
+        }
+
+        def boom(*args, **kwargs):
+            raise ConnectionError("simulated smtp failure")
+
+        with mock.patch.dict("os.environ", env, clear=True):
+            with mock.patch("digest.send_email", side_effect=boom):
+                result = digest.attempt_email([("header", "x")], NOW)
+        self.assertFalse(result)
+
+
 if __name__ == "__main__":
     unittest.main()

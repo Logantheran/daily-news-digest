@@ -76,12 +76,58 @@ repository secret**. Add:
 | `TELEGRAM_CHAT_ID` | the chat ID from step 2 |
 | `ANTHROPIC_API_KEY` | the API key from step 3 (optional) |
 
+See [Email delivery (optional)](#email-delivery-optional) below if you also
+want the digest sent to an email address — it's an additional channel, not
+a replacement, and Telegram keeps working with or without it.
+
 ### 5. Enable the workflow
 
 The workflow at `.github/workflows/digest.yml` runs automatically once
 pushed to GitHub — no extra setup needed. You can also trigger it manually
 from the **Actions** tab (`workflow_dispatch`), optionally with `dry_run` or
 a custom `hours` lookback window.
+
+## Email delivery (optional)
+
+The digest can also be emailed, on top of (not instead of) Telegram. Set
+these secrets and it activates automatically — leave them unset and
+nothing about the Telegram path changes.
+
+| Secret name | Value | Required? |
+|---|---|---|
+| `EMAIL_SMTP_HOST` | your SMTP server, e.g. `smtp.gmail.com` | yes, to enable email |
+| `EMAIL_SMTP_PORT` | `587` (STARTTLS) or `465` (SSL) — defaults to `587` | no |
+| `EMAIL_SMTP_USER` | the SMTP account username | yes, to enable email |
+| `EMAIL_SMTP_PASSWORD` | the SMTP account password / app password | yes, to enable email |
+| `EMAIL_FROM` | the "From" address — defaults to `EMAIL_SMTP_USER` | no |
+| `EMAIL_TO` | recipient address(es), comma-separated for multiple | yes, to enable email |
+
+Email is considered "configured" only when host, user, password, and at
+least one recipient are all set — if any is missing, that channel is
+silently skipped and Telegram (if configured) still sends normally. A
+failure to send email is logged as a warning but never blocks or fails the
+Telegram send, and vice versa.
+
+**Using Gmail as the SMTP server:**
+
+1. Turn on 2-Step Verification on the Google account you want to send from:
+   [myaccount.google.com/security](https://myaccount.google.com/security).
+2. Create an App Password: [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords)
+   → choose "Mail" → copy the 16-character password.
+3. Set the secrets:
+   - `EMAIL_SMTP_HOST` = `smtp.gmail.com`
+   - `EMAIL_SMTP_PORT` = `587`
+   - `EMAIL_SMTP_USER` = your Gmail address
+   - `EMAIL_SMTP_PASSWORD` = the app password from step 2 (not your normal Gmail password)
+   - `EMAIL_TO` = wherever you want it delivered (can be the same Gmail address, a different inbox, or several comma-separated addresses)
+
+Any other SMTP provider (Outlook, Fastmail, a custom domain, or a
+transactional email service like Resend or SendGrid) works the same way —
+just point `EMAIL_SMTP_HOST`/`PORT`/`USER`/`PASSWORD` at that provider's
+credentials.
+
+Test it locally first with `python digest.py --dry-run` — it prints a note
+if email would be sent, without actually sending anything.
 
 ## CLI usage
 
@@ -150,6 +196,21 @@ initiate a conversation.)
 **"401: Unauthorized"** — the bot token is wrong or was regenerated. Get a
 fresh one from @BotFather with `/token`, and update the
 `TELEGRAM_BOT_TOKEN` secret.
+
+**Email: "SMTPAuthenticationError" or "Username and Password not accepted"**
+— for Gmail, this almost always means you're using your normal account
+password instead of an [App Password](https://myaccount.google.com/apppasswords),
+or that 2-Step Verification isn't turned on yet (App Passwords require it).
+
+**Email: "Connection unexpectedly closed" or timeout** — check
+`EMAIL_SMTP_PORT` matches what your provider expects (`587` for STARTTLS,
+`465` for implicit SSL) — using the wrong one for a given host is the most
+common cause.
+
+**Digest sends to Telegram but the email never arrives** — check the
+Actions log for a `[warn] email delivery failed` line, which includes the
+actual SMTP error. Also check spam/junk folders, and confirm `EMAIL_TO` has
+no typos.
 
 **A feed keeps failing in the weekly health check** — publishers frequently
 retire or firewall RSS endpoints, and some block by IP or user agent, so a

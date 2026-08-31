@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Daily news digest: harvest RSS, cluster duplicates, rank, summarise with
-Claude, deliver to Telegram.
+Claude, deliver to Telegram and/or email.
 
 Usage:
     python digest.py              # build and send
@@ -17,10 +17,13 @@ import html
 import json
 import os
 import re
+import smtplib
 import sys
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
 
 import requests
 
@@ -576,6 +579,88 @@ def send_telegram(token: str, chat_id: str, text: str) -> None:
         raise RuntimeError(f"Telegram send failed ({resp.status_code}): {resp.text}")
 
 
+def build_email_html(atoms: list[tuple[str, str]]) -> str:
+    """Reuse the same atoms built for Telegram to render one HTML email.
+    Unlike Telegram, email has no 4096-char limit, so everything goes into
+    a single document instead of being paginated."""
+    parts = [text.replace("\n", "<br>\n") for _atom_type, text in atoms]
+    body = "<br><br>\n".join(parts)
+    return (
+        '<html><body style="font-family: -apple-system, Segoe UI, Roboto, '
+        'Helvetica, Arial, sans-serif; font-size: 15px; line-height: 1.6; '
+        f'color: #111;">{body}</body></html>'
+    )
+
+
+def send_email(
+    smtp_host: str,
+    smtp_port: int,
+    username: str,
+    password: str,
+    from_addr: str,
+    to_addrs: list[str],
+    subject: str,
+    html_body: str,
+) -> None:
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = subject
+    msg["From"] = from_addr
+    msg["To"] = ", ".join(to_addrs)
+    msg.attach(MIMEText(html_body, "html", "utf-8"))
+
+    if smtp_port == 465:
+        with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=30) as server:
+            server.login(username, password)
+            server.sendmail(from_addr, to_addrs, msg.as_string())
+    else:
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=30) as server:
+            server.starttls()
+            server.login(username, password)
+            server.sendmail(from_addr, to_addrs, msg.as_string())
+
+
+def email_config_from_env() -> dict | None:
+    """Read EMAIL_* env vars. Returns None if email isn't configured (this
+    channel is fully optional and additive to Telegram)."""
+    host = os.environ.get("EMAIL_SMTP_HOST")
+    user = os.environ.get("EMAIL_SMTP_USER")
+    password = os.environ.get("EMAIL_SMTP_PASSWORD")
+    to_raw = os.environ.get("EMAIL_TO")
+    if not (host and user and password and to_raw):
+        return None
+    return {
+        "host": host,
+        "port": int(os.environ.get("EMAIL_SMTP_PORT", "587")),
+        "user": user,
+        "password": password,
+        "from_addr": os.environ.get("EMAIL_FROM", user),
+        "to_addrs": [addr.strip() for addr in to_raw.split(",") if addr.strip()],
+    }
+
+
+def attempt_email(atoms: list[tuple[str, str]], now: datetime) -> bool:
+    """Send the digest by email if EMAIL_* env vars are configured. Returns
+    True on success, False if unconfigured or if it failed (failure is
+    logged but never raised - email is a secondary channel and must never
+    take Telegram delivery down with it)."""
+    config = email_config_from_env()
+    if config is None:
+        return False
+    myt = _now_myt(now)
+    subject = f"\U0001F5DE️ Morning Brief - {myt.strftime('%A, %d %B %Y')}"
+    html_body = build_email_html(atoms)
+    try:
+        send_email(
+            config["host"], config["port"], config["user"], config["password"],
+            config["from_addr"], config["to_addrs"], subject, html_body,
+        )
+        print(f"Emailed digest to {', '.join(config['to_addrs'])}")
+        return True
+    except Exception as exc:  # noqa: BLE001 - email failure must not break Telegram delivery
+        print(f"[warn] email delivery failed: {exc}", file=sys.stderr)
+        return False
+
+
 # ---------------------------------------------------------------------------
 # --check mode
 # ---------------------------------------------------------------------------
@@ -628,24 +713,45 @@ def run_digest(hours: int, dry_run: bool) -> int:
     model = os.environ.get("CLAUDE_MODEL", DEFAULT_MODEL)
     summarise_shortlists(all_stories, api_key, model)
 
-    messages = render_messages(shortlists, stats, now)
+    atoms = build_atoms(shortlists, stats, now)
+    messages = pack_atoms(atoms)
 
     if dry_run:
         for i, msg in enumerate(messages, 1):
             print(f"--- message {i}/{len(messages)} ({len(msg)} chars) ---")
             print(msg)
             print()
+        if email_config_from_env():
+            print("--- would also email this digest (EMAIL_* configured) ---")
         return 0
 
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     chat_id = os.environ.get("TELEGRAM_CHAT_ID")
-    if not token or not chat_id:
-        print("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be set to send.", file=sys.stderr)
+    telegram_configured = bool(token and chat_id)
+    email_configured = email_config_from_env() is not None
+
+    if not telegram_configured and not email_configured:
+        print(
+            "No delivery channel configured: set TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID "
+            "and/or EMAIL_SMTP_HOST/EMAIL_SMTP_USER/EMAIL_SMTP_PASSWORD/EMAIL_TO.",
+            file=sys.stderr,
+        )
         return 1
 
-    for msg in messages:
-        send_telegram(token, chat_id, msg)
-    print(f"Sent {len(messages)} message(s), {sum(len(v) for v in shortlists.values())} stories.")
+    telegram_sent = False
+    if telegram_configured:
+        try:
+            for msg in messages:
+                send_telegram(token, chat_id, msg)
+            telegram_sent = True
+            print(f"Sent {len(messages)} Telegram message(s), {sum(len(v) for v in shortlists.values())} stories.")
+        except Exception as exc:  # noqa: BLE001 - one channel failing must not block the other
+            print(f"[warn] Telegram delivery failed: {exc}", file=sys.stderr)
+
+    email_sent = attempt_email(atoms, now) if email_configured else False
+
+    if not telegram_sent and not email_sent:
+        return 1
     return 0
 
 
