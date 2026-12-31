@@ -688,13 +688,37 @@ def run_check(hours: int) -> int:
 # CLI
 # ---------------------------------------------------------------------------
 
-def run_digest(hours: int, dry_run: bool) -> int:
+def write_json(path: str, shortlists: dict[str, list[dict]], now: datetime) -> None:
+    """Save the digest's headlines and links for other readers (the iPhone
+    widget). Never raises: this must not stop the delivery."""
+    stories = [
+        {
+            "section": section,
+            "headline": cluster["headline"],
+            "source": cluster["lead"]["source"],
+            "url": cluster["lead"]["link"],
+        }
+        for section, clusters in shortlists.items()
+        for cluster in clusters
+    ]
+    if not stories:
+        return
+    try:
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "stories": stories}, fh, ensure_ascii=False, indent=1)
+    except OSError as exc:
+        print(f"[warn] could not write {path}: {exc}", file=sys.stderr)
+
+
+def run_digest(hours: int, dry_run: bool, json_out: str | None = None) -> int:
     now = datetime.now(timezone.utc)
     shortlists, stats, all_stories = build_shortlists(hours, now)
 
     api_key = os.environ.get("ANTHROPIC_API_KEY")
     model = os.environ.get("CLAUDE_MODEL", DEFAULT_MODEL)
     summarise_shortlists(all_stories, api_key, model)
+    if json_out:
+        write_json(json_out, shortlists, now)
 
     atoms = build_atoms(shortlists, stats, now)
     messages = pack_atoms(atoms)
@@ -743,11 +767,12 @@ def main(argv=None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="print to stdout, send nothing")
     parser.add_argument("--check", action="store_true", help="feed health check")
     parser.add_argument("--hours", type=int, default=DEFAULT_LOOKBACK_HOURS, help="lookback window in hours")
+    parser.add_argument("--json-out", metavar="PATH", help="also save the headlines and links as JSON")
     args = parser.parse_args(argv)
 
     if args.check:
         return run_check(args.hours)
-    return run_digest(args.hours, args.dry_run)
+    return run_digest(args.hours, args.dry_run, args.json_out)
 
 
 if __name__ == "__main__":

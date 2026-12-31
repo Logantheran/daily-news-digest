@@ -3,6 +3,9 @@ is monkeypatched to serve canned RSS 2.0 / Atom XML."""
 
 from __future__ import annotations
 
+import json
+import os
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
@@ -290,6 +293,22 @@ class EmailDeliveryTests(unittest.TestCase):
         self.assertEqual(args[1], "digest@example.com")
         self.assertEqual(args[2], ["a@example.com"])
         self.assertIn("MORNING BRIEF", args[4])
+
+
+class JsonOutTests(unittest.TestCase):
+    def test_write_json_keeps_headline_source_and_link(self):
+        cluster = {"headline": "A & B", "summary": "x", "lead": {"source": "BBC", "link": "https://example.com/a?b=1&c=2"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "latest.json")
+            digest.write_json(path, {"Tech & AI": [cluster]}, NOW)
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+        self.assertEqual(data["at"], "2026-08-24T00:30:00Z")
+        self.assertEqual(data["stories"], [{"section": "Tech & AI", "headline": "A & B", "source": "BBC", "url": "https://example.com/a?b=1&c=2"}])
+
+    def test_write_json_bad_path_does_not_raise(self):
+        cluster = {"headline": "A", "summary": "x", "lead": {"source": "BBC", "link": "https://example.com"}}
+        digest.write_json("/no/such/folder/latest.json", {"Tech & AI": [cluster]}, NOW)
 
 
 if __name__ == "__main__":

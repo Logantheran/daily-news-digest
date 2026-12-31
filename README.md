@@ -142,7 +142,11 @@ python digest.py              # build and send to Telegram
 python digest.py --dry-run    # print the digest to stdout, send nothing
 python digest.py --check      # feed health: which feeds are alive and how fresh
 python digest.py --hours 36   # widen the lookback window to 36 hours
+python digest.py --json-out latest.json  # also save headlines and links as JSON
 ```
+
+The daily workflow saves that JSON to the `digest-data` branch, where the
+iPhone widget reads it. A manual dry run refreshes it without sending anything.
 
 `--dry-run` and `--check` work with no credentials set at all — useful for
 testing locally before wiring up secrets.
